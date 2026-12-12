@@ -1,12 +1,7 @@
 --[[
     🍡 Kuri Store 2.0 — Unified Single-File VM
     Successor to 桜 0.9 / 仮
-    
-    Usage:
-        local Kuri = dofile("kuri.lua")   -- or require
-        Kuri.run(id, env, proto, ...)
-        Kuri.tools.help()
-    
+    Usage: loadstring(game:HttpGet("..."))().tools.help()
     License: MIT
 --]]
 
@@ -88,7 +83,6 @@ end
 --=====================================================================
 -- [4] LOW-LEVEL DECODERS
 --=====================================================================
--- varint (base-128)
 local function varint(data, position)
     local a, b, c = string.byte(data, position, position + 2)
     if not a then error("e4aae63") end
@@ -110,7 +104,6 @@ local function varint(data, position)
     error("e79fde7")
 end
 
--- CJK base-13 packer
 local function cjkDecode(chunks, length)
     local text = table.concat(chunks)
     local expected = math.ceil(length * 8 / 13) * 3
@@ -140,7 +133,6 @@ local function cjkDecode(chunks, length)
     return table.concat(out)
 end
 
--- unmask (rewrite กระชับ)
 local function unmask(data, seed)
     local length = #data
     if length == 0 then return "" end
@@ -200,7 +192,7 @@ local function integrity3(data, key, id)
 end
 
 --=====================================================================
--- [6] CACHE (LRU, fix bug)
+-- [6] CACHE
 --=====================================================================
 local CACHE, CACHE_AGE = {}, {}
 local CACHE_LIMIT = 32
@@ -230,477 +222,180 @@ local function cached(id, loader)
 end
 
 --=====================================================================
--- [7] VM TABLES   --[[COPY:TABLES]]
+-- [7] VM TABLES (merged from 桜 0.9 仮)
 --=====================================================================
---[[COPY:TABLES
-    จากไฟล์เดิม 桜 0.9 ให้ copy ตัวแปรเหล่านี้มาใส่ตรงนี้:
-      _5604496  (ตารางโปรแกรม compute ทั้ง 60+ entries)
-      _2380857  (opcode map)
-      _9010620  (compute handlers)
-      _6251145  (expr programs)
-      _6895000  (expr opcode map)
-      _9439575  (expr handlers)
-    
-    แล้วเพิ่มฟังก์ชัน _4500777 และ _2262987 จากไฟล์เดิม
---]]
+local _5604496 = {
+[300279]={21,32,25,1,226,220,226,220,25,31,46,25,21,60,220,46,25,13,226,220,116,220,46},
+[398876]={11,32,25,3,60,220,25,9,46,25,1,226,220,226,220,46,25,1,226,220,116,220,46},
+[697775]={23,32,25,15,226,220,116,220,25,26,46,25,31,60,220,46,25,1,226,220,226,220,46},
+[886630]={9,32,25,1,226,220,116,220,25,1,226,220,226,220,46,25,5,60,220,46,25,0,46},
+[1020893]={11,32,25,1,226,220,226,220,25,21,60,220,46,25,16,46,25,13,226,220,116,220,46},
+[1111361]={31,32,25,16,25,1,226,220,226,220,46,25,11,60,220,46,25,13,226,220,116,220,46},
+[1749730]={15,32,25,11,60,220,25,1,226,220,226,220,46,25,5,46,25,29,226,220,116,220,46},
+[1781606]={21,32,25,21,60,220,25,17,226,220,116,220,46,25,29,46,25,1,226,220,226,220,46},
+[1964760]={11,32,25,17,226,220,116,220,25,19,60,220,46,25,4,46,25,1,226,220,226,220,46},
+[2050878]={7,32,25,1,226,220,226,220,25,11,60,220,46,25,27,226,220,116,220,46,25,23,46},
+[2059445]={5,32,25,29,226,220,116,220,25,1,226,220,226,220,46,25,5,60,220,46,25,23,46},
+[2064874]={17,32,25,25,60,220,25,1,226,220,226,220,46,25,28,46,25,3,226,220,116,220,46},
+[2266665]={29,32,25,2,25,11,226,220,116,220,46,25,21,60,220,46,25,1,226,220,226,220,46},
+[2330735]={21,32,25,5,60,220,25,9,46,25,1,226,220,226,220,46,25,27,226,220,116,220,46},
+[2401169]={19,32,25,14,25,17,226,220,116,220,46,25,7,60,220,46,25,1,226,220,226,220,46},
+[2564495]={5,32,25,1,226,220,226,220,25,5,60,220,46,25,1,226,220,116,220,46,25,10,46},
+[2590773]={11,32,25,9,226,220,116,220,25,1,226,220,226,220,46,25,9,60,220,46,25,27,46},
+[2679502]={25,32,25,1,226,220,226,220,25,26,46,25,3,60,220,46,25,21,226,220,116,220,46},
+[2719706]={3,32,25,15,60,220,25,1,226,220,226,220,46,25,1,226,220,116,220,46,25,21,46},
+[2773748]={27,32,25,22,25,27,60,220,46,25,25,226,220,116,220,46,25,1,226,220,226,220,46},
+[2885146]={15,32,25,1,226,220,226,220,25,25,226,220,116,220,46,25,17,46,25,5,60,220,46},
+[3073331]={25,32,25,14,25,1,226,220,226,220,46,25,25,60,220,46,25,9,226,220,116,220,46},
+[3153913]={27,32,25,29,60,220,25,1,226,220,226,220,46,25,22,46,25,25,226,220,116,220,46},
+[3254607]={13,32,25,31,60,220,25,1,226,220,226,220,46,25,9,226,220,116,220,46,25,20,46},
+[3664559]={5,32,25,27,226,220,116,220,25,26,46,25,1,226,220,226,220,46,25,5,60,220,46},
+[3742257]={15,32,25,16,25,1,226,220,226,220,46,25,5,60,220,46,25,23,226,220,116,220,46},
+[3797758]={25,32,25,1,226,220,226,220,25,7,60,220,46,25,23,226,220,116,220,46,25,16,46},
+[3813920]={23,32,25,1,226,220,226,220,25,1,60,220,46,25,9,226,220,116,220,46,25,22,46},
+[3819519]={29,32,25,1,226,220,226,220,25,29,226,220,116,220,46,25,9,60,220,46,25,3,46},
+[3893239]={19,32,25,20,25,5,60,220,46,25,1,226,220,226,220,46,25,9,226,220,116,220,46},
+[4098089]={25,32,25,23,60,220,25,1,226,220,226,220,46,25,15,226,220,116,220,46,25,25,46},
+[4189882]={19,32,25,23,60,220,25,10,46,25,7,226,220,116,220,46,25,1,226,220,226,220,46},
+[4432013]={7,32,25,20,25,1,226,220,226,220,46,25,17,60,220,46,25,15,226,220,116,220,46},
+[4648902]={5,32,25,17,60,220,25,17,46,25,27,226,220,116,220,46,25,1,226,220,226,220,46},
+[4748037]={9,32,25,15,226,220,116,220,25,20,46,25,25,60,220,46,25,1,226,220,226,220,46},
+[4892601]={29,32,25,29,25,1,60,220,46,25,1,226,220,226,220,46,25,27,226,220,116,220,46},
+[5052655]={21,32,25,25,226,220,116,220,25,23,60,220,46,25,6,46,25,1,226,220,226,220,46},
+[5445284]={15,32,25,13,60,220,25,15,226,220,116,220,46,25,14,46,25,1,226,220,226,220,46},
+[5708657]={3,32,25,28,25,27,60,220,46,25,31,226,220,116,220,46,25,1,226,220,226,220,46},
+[6204510]={11,32,25,7,60,220,25,7,46,25,25,226,220,116,220,46,25,1,226,220,226,220,46},
+[6434889]={31,32,25,23,60,220,25,1,226,220,226,220,46,25,26,46,25,5,226,220,116,220,46},
+[6750805]={23,32,25,21,226,220,116,220,25,1,226,220,226,220,46,25,21,60,220,46,25,23,46},
+[6822580]={13,32,25,25,60,220,25,1,226,220,226,220,46,25,5,226,220,116,220,46,25,23,46},
+[6957498]={13,32,25,1,226,220,226,220,25,3,226,220,116,220,46,25,8,46,25,7,60,220,46},
+[7254078]={19,32,25,17,60,220,25,17,226,220,116,220,46,25,6,46,25,1,226,220,226,220,46},
+[7619362]={27,32,25,1,226,220,226,220,25,17,226,220,116,220,46,25,7,46,25,15,60,220,46},
+[7631376]={27,32,25,27,25,1,226,220,226,220,46,25,9,60,220,46,25,13,226,220,116,220,46},
+[7691392]={27,32,25,23,226,220,116,220,25,1,226,220,226,220,46,25,31,60,220,46,25,29,46},
+[7996051]={5,32,25,1,226,220,226,220,25,5,226,220,116,220,46,25,5,60,220,46,25,9,46},
+[8055309]={29,32,25,25,226,220,116,220,25,22,46,25,27,60,220,46,25,1,226,220,226,220,46},
+[8106161]={23,32,25,1,226,220,226,220,25,29,226,220,116,220,46,25,14,46,25,21,60,220,46},
+[8162207]={23,32,25,1,226,220,226,220,25,21,226,220,116,220,46,25,25,46,25,15,60,220,46},
+[8178819]={11,32,25,0,25,19,226,220,116,220,46,25,1,226,220,226,220,46,25,31,60,220,46},
+[8625942]={27,32,25,1,226,220,226,220,25,28,46,25,17,226,220,116,220,46,25,15,60,220,46},
+[8862647]={21,32,25,5,60,220,25,3,46,25,1,226,220,226,220,46,25,17,226,220,116,220,46},
+[8945492]={13,32,25,31,226,220,116,220,25,1,226,220,226,220,46,25,16,46,25,7,60,220,46},
+[9413848]={5,32,25,21,60,220,25,16,46,25,1,226,220,226,220,46,25,17,226,220,116,220,46},
+[9888614]={15,32,25,1,226,220,226,220,25,3,60,220,46,25,23,46,25,11,226,220,116,220,46},
+[9947959]={21,32,25,1,226,220,116,220,25,6,46,25,1,226,220,226,220,46,25,5,60,220,46},
+}
+local _2380857 = {[220]=570410,[104]=7144936,[46]=3468174,[60]=9076208,[142]=3481829,[226]=5507748,[9]=9009244,[25]=9159349,[228]=2069273,[116]=7945666,[45]=5027491}
+local _9010620 = {
+[5507748]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[6];s[3]=s[3]+1 end,
+[570410]=function(s)s[1][s[2]-1]=s[1][s[2]-1]*s[1][s[2]];s[2]=s[2]-1;s[3]=s[3]+1 end,
+[3468174]=function(s)s[1][s[2]-1]=s[1][s[2]-1]+s[1][s[2]];s[2]=s[2]-1;s[3]=s[3]+1 end,
+[3481829]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[4];s[3]=s[3]+1 end,
+[9159349]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[7][s[3]+1];s[3]=s[3]+2 end,
+[5027491]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[4];s[3]=s[3]+1 end,
+[9009244]=function(s)s[1][s[2]-1]=s[1][s[2]-1]+s[1][s[2]];s[2]=s[2]-1;s[3]=s[3]+1 end,
+[7945666]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[5];s[3]=s[3]+1 end,
+[9076208]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[4];s[3]=s[3]+1 end,
+[2069273]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[4];s[3]=s[3]+1 end,
+[7144936]=function(s)s[2]=s[2]+1;s[1][s[2]]=s[7][s[3]+1];s[3]=s[3]+2 end,
+}
+local function _4500777(prog, wire, low, va, vc, vp)
+    local s = {{}, 0, 3, va, vc, vp, prog}
+    local n = #prog
+    while s[3] <= n do
+        _9010620[_2380857[prog[s[3]]]](s)
+    end
+    return wire - low + ((low - s[1][1]) * prog[1]) % prog[2]
+end
 
--- <<PASTE _5604496, _2380857, _9010620, _6251145, _6895000, _9439575 HERE>>
--- <<PASTE _4500777 (compute) และ _2262987 (expr eval) HERE>>
+local _6251145 = {
+    [1869]={82,46,171},[2605]={82,46,125},[530423]={82,46,125},
+    [1177542]={82,46,76},[2483541]={82,46,171},[4408940]={82,46,247},
+    [7332194]={82,46,105},[9295310]={82,46,150},
+}
+local _6895000 = {[247]=5867001,[46]=8175723,[105]=2856025,[222]=336496,[82]=764251,[235]=6221785,[76]=7688698,[94]=3836826,[171]=8590726,[5]=9534475,[150]=5577637,[125]=3923796,[143]=5704478}
+local _9439575 = {
+    [5867001]=function(a,b,c,x,y,z) return x/y end,
+    [8175723]=function(a,b,c,x,y,z) return x,b,z end,
+    [8897476]=function(a,b,c,x,y,z) return a,y,z end,
+    [5577637]=function(a,b,c,x,y,z) return x-y end,
+    [3836826]=function(a,b,c,x,y,z) return x<y end,
+    [348171]=function(a,b,c,x,y,z) return x+y end,
+    [764251]=function(a,b,c,x,y,z) return a,y,z end,
+    [2856025]=function(a,b,c,x,y,z) return x%y end,
+    [6221785]=function(a,b,c,x,y,z) return x^y end,
+    [7688698]=function(a,b,c,x,y,z) return x//y end,
+    [5704478]=function(a,b,c,x,y,z) return x,y,c end,
+    [5307023]=function(a,b,c,x,y,z) return x+y end,
+    [336496]=function(a,b,c,x,y,z) return x~=y end,
+    [3923796]=function(a,b,c,x,y,z) return x==y end,
+    [2105269]=function(a,b,c,x,y,z) return a,y,z end,
+    [8590726]=function(a,b,c,x,y,z) return x[y] end,
+    [9534475]=function(a,b,c,x,y,z) return x*y end,
+}
+local function _2262987(kind, a, b, c)
+    local prog = _6251145[kind]
+    local x, y, z
+    local i, n = 1, #prog
+    while i <= n do
+        x, y, z = _9439575[_6895000[prog[i]]](a, b, c, x, y, z)
+        i = i + 1
+    end
+    if n < 4 then return x end
+end
 
---=====================================================================
--- [8] OPCODE HANDLERS   --[[COPY:HANDLERS]]
---=====================================================================
---[[COPY:HANDLERS
-    จากไฟล์เดิม ให้ copy ตัว _d11309 ทั้งหมดมาใส่ตรงนี้
-    (6 handlers: [39437], [8269], [42279], [1651], [6452], [54547])
-    
-    *** ต้องแก้ _d11309 ให้เรียก _7352065 ผ่าน _HANDLERS._7352065 ***
---]]
-
-local _HANDLERS = {}
--- <<PASTE _d11309 HERE และ assign _HANDLERS[1] = seal(_d11309)>>
-
--- helper ที่ handlers เรียก (ต้องมี)
 local function _7352065(f, a, count, W)
     if W == 0 then return f(unpackValues(a, 1, count))
-    else
-        local out = pack(f(unpackValues(a, 1, count)))
-        return out
-    end
+    else return pack(f(unpackValues(a, 1, count))) end
 end
 
 --=====================================================================
--- [9] CAPSULE DATA   --[[COPY:CAPSULES]]
+-- [8] OPCODE HANDLERS (merged from 桜 0.9 仮)
 --=====================================================================
---[[COPY:CAPSULES
-    จากไฟล์เดิม ให้ copy ตัว C (ตาราง capsule) มาใส่ตรงนี้
-    รูปแบบ: C = { [id] = { {chunks...}, hash2, seed, ?, length, hash1 } }
---]]
-
-local CAP = {}
--- <<PASTE C HERE แล้ว CAP = C>>
-
---=====================================================================
--- [10] READER / RECORD / BUILD
---=====================================================================
-local function reader(data)
-    local pos = 1
-    local function byte()
-        local v = string.byte(data, pos)
-        if v == nil then error("e27d92d") end
-        pos = pos + 1; return v
-    end
-    local function uint()
-        local value, m = 0, 1
-        for _ = 1, 8 do
-            local v = byte()
-            value = value + (v % 128) * m
-            if value >= MAX_SAFE then error("e224912") end
-            if v < 128 then return value end
-            m = m * 128
+local _75bed9 = {}
+do
+    local _d11309 = {}
+    _d11309[39437]=function(_328093,address,_66345,_624587,_938739,stride,offset,_e729a0,_ea1e38,_394915,id)
+        local _66a9f4=_394915[0]
+        if not _66a9f4[0] then
+            _66a9f4[1]=_4500777(_5604496[4432013],_394915[4],_394915[5],_394915[3],_e729a0,0)
+            _66a9f4[2]=_4500777(_5604496[3254607],_394915[6],_394915[7],_394915[3],_e729a0,_394915[5])
+            _66a9f4[3]=_4500777(_5604496[6957498],_394915[8],_394915[9],_394915[3],_e729a0,_394915[7])
+            _66a9f4[4]=_4500777(_5604496[7619362],_394915[10],_394915[11],_394915[3],_e729a0,_394915[9])
+            _66a9f4[5]=_4500777(_5604496[4648902],_394915[12],_394915[13],_394915[3],_e729a0,_394915[11])
+            _66a9f4[6]=_4500777(_5604496[2885146],_394915[14],_394915[15],_394915[3],_e729a0,_394915[13])
+            _66a9f4[7]=_4500777(_5604496[2773748],_394915[16],_394915[17],_394915[3],_e729a0,_394915[15])
+            _66a9f4[8]=_4500777(_5604496[4098089],_394915[18],_394915[19],_394915[3],_e729a0,_394915[17])
+            _66a9f4[9]=_4500777(_5604496[6204510],_394915[20],_394915[21],_394915[3],_e729a0,_394915[19])
+            _66a9f4[10]=_4500777(_5604496[697775],_394915[22],_394915[23],_394915[3],_e729a0,_394915[21])
+            _66a9f4[11]=_4500777(_5604496[5445284],_394915[24],_394915[25],_394915[3],_e729a0,_394915[23])
+            _66a9f4[12]=_4500777(_5604496[3153913],_394915[26],_394915[27],_394915[3],_e729a0,_394915[25])
+            _66a9f4[0]=true; seal(_66a9f4)
         end
-        error("e224912")
-    end
-    local function blob()
-        local len = uint()
-        if len > #data - pos + 1 then error("ef7fac1") end
-        local v = string.sub(data, pos, pos + len - 1)
-        pos = pos + len; return v
-    end
-    local function finish()
-        if pos ~= #data + 1 then error("efcb7e2") end
-    end
-    return byte, uint, blob, finish
-end
-
-local function decodeRecord(rec)
-    local kind = rec[3]
-    if kind == 0 then return nil end
-    if kind == 1 then
-        local seed = (rec[1] * MUL) % MOD
-        local b = (string.byte(rec[2], 1) - seed % 256 + 256) % 256
-        if b > 1 then error("e864cbb") end
-        return b == 1
-    end
-    local data = unmask(rec[2], rec[1])
-    if kind == 4 then return data end
-    if kind == 2 or kind == 3 then
-        if data == "nan" and kind == 3 then return 0/0 end
-        if data == "inf" and kind == 3 then return 1/0 end
-        if data == "-inf" and kind == 3 then return -1/0 end
-        local v = tonumber(data)
-        if v == nil then error("ea423ee") end
-        return v
-    end
-    error("eb43552")
-end
-
-local function unpackRecord(masked, seed)
-    local pos = 1
-    local function byte()
-        local v = string.byte(masked, pos)
-        if v == nil then error("e27d92d") end
-        pos = pos + 1
-        seed = (seed * MUL) % MOD
-        return (v - seed % 256 + 256) % 256
-    end
-    local kind = byte()
-    local length = 0
-    if kind == 0 then length = 0
-    elseif kind == 1 then length = 1
-    elseif kind >= 2 and kind <= 4 then
-        local m, done = 1, false
-        for _ = 1, 8 do
-            local v = byte()
-            length = length + (v % 128) * m
-            if length >= MAX_SAFE then error("e224912") end
-            if v < 128 then done = true; break end
-            m = m * 128
+        do local _66a9f4=_394915[0]
+            local _9216321=_66a9f4[1]; local _1074783=_66a9f4[2]
+            _66345[(_9216321)*stride+offset]=_938739[_1074783]
         end
-        if not done then error("e224912") end
-    else error("eb43552") end
-    if length ~= #masked - pos + 1 then error("e82c0c7") end
-    local rec = { seed, string.sub(masked, pos), kind }
-    if kind < 4 then rec[4] = decodeRecord(rec) end
-    return seal(rec)
-end
-
---=====================================================================
--- [11] PROTOTYPE BUILDER
---=====================================================================
-local function build(capsule, id)
-    if not capsule then error("e69e354") end
-    local masked = cjkDecode(capsule[1], capsule[5])
-    local hostKey = 0
-    local base = integrity1(masked, hostKey, id)
-    if base ~= capsule[6] then error("e98343e") end
-    if capsule[2] and integrity2(masked, hostKey, id) ~= capsule[2] then error("e98343e") end
-    local laneA = hostKey % MOD
-    local laneB = math.floor(hostKey / MOD) % MOD
-    if laneB ~= 0 then masked = unmask(masked, laneB) end
-    local seed = (capsule[3] + base + laneA) % MOD
-    local data = unmask(masked, seed)
-    local byte, uint, blob, finish = reader(data)
-    if byte() ~= 31 then error("e669e06") end
-    local rotation, reverse, rotationBias, offset, header, inverse, shift,
-          parameters, constantInverse, constantBias, factor, bias, stride, _ce =
-          uint(), uint(), uint(), uint(), uint(), uint(), uint(), uint(),
-          uint(), uint(), uint(), uint(), uint(), uint()
-    if inverse < 1 or inverse >= 65521 or shift >= 65521
-       or factor < 1 or factor >= 65521 or bias < 1 or bias > 127
-       or header > 1 or reverse > 1 or rotation < 1 or rotation > 31
-       or rotationBias > 31 then error("e2337b9") end
-    if (stride ~= 1 and stride ~= 3 and stride ~= 5 and stride ~= 7)
-       or offset > 255 then error("e32bafc") end
-    if constantInverse < 1 or constantInverse >= 65521
-       or constantBias >= 65521 then error("e5e2028") end
-    if _ce > 2 then error("e883e03") end
-    local ctx = (inverse*3+shift*5+factor*7+stride*11+offset*13
-        +constantInverse*17+constantBias*19+reverse*23+rotation*29+rotationBias*31
-        +parameters*37+_ce*101) % 65521
-    local records = {}
-    local count = uint()
-    if count > #data then error("eb433e5") end
-    for i = 1, count do
-        local shipped = uint()
-        if shipped < 1 or shipped >= MOD then error("e773050") end
-        local blinded = (ctx + id*48611 + (i-1)*MUL3) % MOD
-        local key = ((blinded * MUL) % MOD) % 2147483646
-        local s = ((shipped - 1 + key) % 2147483646) + 1
-        records[i] = unpackRecord(blob(), s)
-    end
-    seal(records)
-    local meta = {
-        __index = function(_, index)
-            if type(index) ~= "number" then error("e552071") end
-            local dec = ((index - constantBias) % 65521) * constantInverse % 65521
-            local r = records[dec]
-            if not r then error("e552071") end
-            if r[3] < 4 then return r[4] end
-            return decodeRecord(r)
-        end,
-        __newindex = function() error("e7e943c") end,
-        __metatable = "locked",
-    }
-    local constants = seal(setmetatable({}, meta))
-    local words = uint()
-    if words > #data then error("e4ef3fc") end
-    local entries, pc = {}, 1
-    while pc <= words do
-        local first, second = uint(), uint()
-        local enc, w = (header == 0) and first or second,
-                        (header == 0) and second or first
-        w = w - bias
-        local check, packed = uint(), blob()
-        if enc >= 65521 or w < 2 or pc + w > words + 1 or check >= MOD then
-            error("e38c038")
-        end
-        entries[pc] = seal({ enc, w, check, packed })
-        pc = pc + w
-    end
-    finish()
-    -- pipeline
-    local sb = (shift + factor) % 256
-    local sd = (inverse + 3*factor) % 256
-    local SK, SS = {}, {}
-    local keys = { 132, 146, 63, 170, 167, 27 }
-    for i = 1, 6 do
-        SK[i] = (keys[i] + sb + i*sd) % 256
-        SS[i] = (SK[i]*SK[i] + i) % 256
-    end
-    local function _8beebe(value, position)
-        local cand = value
-        local point = position % 256
-        local sp = point * point
-        repeat
-            local left  = math.floor(cand / 256)
-            local right = cand % 256
-            for i = 6, 1, -1 do
-                left, right = (right - (left*(left + SK[i]*point)
-                    + i*point + SS[i])) % 256, left
+        do local _66a9f4=_394915[0]
+            local _4792015=_66a9f4[3]; local _7134081=_66a9f4[4]
+            local _1644487=_66a9f4[5]; local _7368176=_66a9f4[6]
+            local a={}; local count=_1644487
+            for n=1,count do a[n]=_66345[(_66a9f4[2-1+(5+n)])*stride+offset] end
+            local spread=_7368176
+            if spread~=0 then
+                local s=_66345[(spread-1)*stride+offset]
+                for n=1,s.n do count=count+1; a[count]=s[n] end
             end
-            cand = left*256 + right
-        until cand < 65521
-        return cand
-    end
-    local mod2 = 16 * 2^_ce
-    local e729 = ctx % mod2
-    local codeCache = {}
-    local slots, nextSlot = {}, 1
-
-    local function lookup(address)
-        local cached_ = codeCache[address]
-        if cached_ then return cached_ end
-        local entry = entries[address]
-        if not entry then error("eb9d5ec") end
-        local enc, w = entry[1], entry[2]
-        local selector = ((_8beebe(enc, address) - shift - address*factor)
-            % 65521) * inverse % 65521
-        if selector < 256 then error("ec29a3d") end
-        local code = { selector, w, address % mod2 }
-        code[0] = {}
-        local binding = (address % 65521)*11 + (id % 65521)*13
-        local state = (enc + ctx + binding) % 65521
-        local check = (enc + w*257 + ctx + binding) % MOD
-        local packed, p = entry[4], 1
-        local cnt = w - 2
-        local dir = reverse == 1 and -1 or 1
-        local rot = (address*rotation + rotationBias) % math.max(cnt, 1)
-        for idx = 0, cnt - 1 do
-            state = (state*109 + idx + 18) % 65521
-            local v
-            v, p = varint(packed, p)
-            check = (check*MUL + v % MOD + (idx+1)*31) % MOD
-            local wire = v - state % 128
-            if wire < 0 then error("eb909fd") end
-            local slot = ((idx - rot) * dir) % cnt
-            code[slot*2 + 4] = wire
-            code[slot*2 + 5] = wire % mod2
+            _66345[(_4792015)*stride+offset]=_7352065(_66345[(_7134081)*stride+offset],a,count,1)
         end
-        if p ~= #packed + 1 then error("e9c4818") end
-        if check ~= entry[3] then error("eeb4eca") end
-        seal(code)
-        local ev = slots[nextSlot]
-        if ev then codeCache[ev] = nil end
-        slots[nextSlot] = address
-        nextSlot = nextSlot % 1024 + 1
-        codeCache[address] = code
-        return code
-    end
-
-    return seal({
-        parameters, constants, codeCache, stride, offset, lookup,
-        ctx, _ce, e729, e729*e729,
-    })
-end
-
---=====================================================================
--- [12] MAIN RUN
---=====================================================================
-local function signed(v) return v % 2 == 0 and v/2 or -(v+1)/2 end
-
-local function run(id, envr, proto, ...)
-    local p = proto or cached(id, function(i) return build(CAP[i], i) end)
-    local stack = {}
-    local nargs, _ce = p[1], p[8]
-    local e729, e38 = p[9], p[10]
-    local stride, offset = p[4], p[5]
-    local constants, codeCache = p[2], p[3]
-    local lookup = p[6]
-    local args = pack(...)
-    for i = 1, nargs do
-        stack[(i-1)*stride + offset] = args[i]
-    end
-    local handlers = _HANDLERS[_ce]
-    local pc = 1
-    while true do
-        local address = pc
-        local base = 1
-        local code = codeCache[address] or lookup(address)
-        local op = code[base]
-        pc = pc + code[base + 1]
-        local fn = handlers[op]
-        if fn then
-            local stop, out = fn(base, address, stack, envr, constants,
-                stride, offset, e729, e38, code, id)
-            if stop then return unpackValues(out, 1, out.n) end
-        elseif op == 26434 then
-            local c = code[0]
-            if not c[0] then
-                c[1] = _4500777(_5604496[1020893], code[4], code[5], code[3], e729, 0)
-                c[0] = true; seal(c)
+        do local _66a9f4=_394915[0]
+            local _7026291=_66a9f4[9]; local _2367820=_66a9f4[10]
+            local _2304812=_66a9f4[11]; local _3735002=_66a9f4[12]
+            local a={}; local count=_2304812
+            for n=1,count do a[n]=_66345[(_66a9f4[8-1+(5+n)])*stride+offset] end
+            local spread=_3735002
+            if spread~=0 then
+                local s=_66345[(spread-1)*stride+offset]
+                for n=1,s.n do count=count+1; a[count]=s[n] end
             end
-            pc = address + signed(c[1])
-        elseif op == 50529 then
-            local c = code[0]
-            if not c[0] then
-                c[1] = _4500777(_5604496[9888614], code[4], code[5], code[3], e729, 0)
-                c[2] = _4500777(_5604496[7996051], code[6], code[7], code[3], e729, code[5])
-                c[3] = _4500777(_5604496[2059445], code[8], code[9], code[3], e729, code[7])
-                c[0] = true; seal(c)
-            end
-            local cond = stack[c[1]*stride + offset]
-            pc = address + signed(cond and c[3] or c[2])
-        else
-            error("e14ed95")
-        end
-    end
-end
-
---=====================================================================
--- [13] PUBLIC API
---=====================================================================
-function Kuri.run(id, env, proto, ...) return run(id, env, proto, ...) end
-function Kuri.build(id) return build(CAP[id], id) end
-function Kuri.cache() 
-    local n = 0; for _ in pairs(CACHE) do n = n + 1 end
-    return { size = n, limit = CACHE_LIMIT, clock = cacheClock }
-end
-function Kuri.clear() CACHE, CACHE_AGE = {}, {}; cacheClock = 0 end
-
-Kuri._C = CAP
-Kuri._HANDLERS = _HANDLERS
-Kuri._build = build
-Kuri._seal = seal
-Kuri._pack = pack
-Kuri._unpack = unpackValues
-Kuri._integrity = { v1 = integrity1, v2 = integrity2, v3 = integrity3 }
-
---=====================================================================
--- [14] DEBUG TOOLS MENU
---=====================================================================
-local tools = {}
-
-function tools.help()
-    print([[
-╔══════════════════════════════════════════╗
-║  🍡 Kuri Store 2.0 — Debug Menu         ║
-╚══════════════════════════════════════════╝
-  tools.help()          this message
-  tools.version()       version info
-  tools.cache()         cache stats
-  tools.clear()         clear cache
-  tools.ids()           list capsule ids
-  tools.verify(id)      integrity check
-  tools.verify_all()    verify all
-  tools.build(id)       build prototype
-  tools.report(id)      detailed report
-  tools.report_all()    report all
-  tools.trace(id, ...)  run with trace
-  tools.stats()         export stats table
-  tools.bench(id, n)    benchmark n runs
-]])
-end
-
-function tools.version()
-    print(string.format("Kuri Store v%s (build %d)",
-        Kuri._VERSION, Kuri._BUILD))
-end
-
-function tools.cache()
-    local s = Kuri.cache()
-    print(string.format("cache: %d/%d (clock=%d)", s.size, s.limit, s.clock))
-end
-
-function tools.clear() Kuri.clear(); print("cache cleared") end
-
-function tools.ids()
-    local ids = {}
-    for id in pairs(CAP) do ids[#ids+1] = id end
-    table.sort(ids)
-    print("ids ("..#ids.."): "..table.concat(ids, ", "))
-end
-
-function tools.verify(id)
-    if not CAP[id] then print("no such id: "..tostring(id)); return false end
-    local ok, err = pcall(build, CAP[id], id)
-    if ok then print("✔ id="..id.." OK"); return true end
-    print("✘ id="..id.." failed: "..tostring(err)); return false
-end
-
-function tools.verify_all()
-    local pass, fail = 0, 0
-    for id in pairs(CAP) do
-        if tools.verify(id) then pass = pass + 1 else fail = fail + 1 end
-    end
-    print(string.format("verify_all: %d pass, %d fail", pass, fail))
-end
-
-function tools.build(id)
-    local ok, proto = pcall(build, CAP[id], id)
-    if not ok then print("build failed: "..tostring(proto)); return nil end
-    print("build ok: id="..id); return proto
-end
-
-function tools.report(id)
-    local cap = CAP[id]
-    if not cap then print("no such id"); return end
-    print("── id="..id.." ──")
-    print("  chunks: "..#(cap[1] or {}).."  length: "..tostring(cap[5]))
-    print("  hash1: "..tostring(cap[6]).."  hash2: "..tostring(cap[2]))
-    local ok, proto = pcall(build, cap, id)
-    if ok then
-        print("  stride: "..proto[4].."  offset: "..proto[5].."  ctx: "..proto[7])
-    else
-        print("  build failed: "..tostring(proto))
-    end
-end
-
-function tools.report_all()
-    for id in pairs(CAP) do tools.report(id) end
-end
-
-function tools.trace(id, ...)
-    local ok, res = pcall(run, id, {}, nil, ...)
-    if not ok then print("trace error: "..tostring(res)); return end
-    print("trace: "..tostring(res))
-end
-
-function tools.stats()
-    return {
-        version = Kuri._VERSION,
-        build   = Kuri._BUILD,
-        cache   = Kuri.cache(),
-        ids     = (function()
-            local t = {}
-            for id in pairs(CAP) do t[#t+1] = id end
-            return t
-        end)(),
-    }
-end
-
-function tools.bench(id, n)
-    n = n or 100
-    local t0 = os.clock()
-    for _ = 1, n do pcall(Kuri.run, id) end
-    local dt = os.clock() - t0
-    print(string.format("bench id=%s: %d runs in %.4fs (%.3fms/run)",
-        tostring(id), n, dt, dt*1000/n))
-end
-
-function tools.menu() tools.help() end
-
-Kuri.tools = tools
-
---=====================================================================
-return Kuri
+            _66345[(_7026291)*stride+offset]=_7352065(_66345[(_2367820)*stride+offset],a,
