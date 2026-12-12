@@ -1,0 +1,706 @@
+--[[
+    🍡 Kuri Store 2.0 — Unified Single-File VM
+    Successor to 桜 0.9 / 仮
+    
+    Usage:
+        local Kuri = dofile("kuri.lua")   -- or require
+        Kuri.run(id, env, proto, ...)
+        Kuri.tools.help()
+    
+    License: MIT
+--]]
+
+local Kuri = { _VERSION = "2.0", _BUILD = 20241212 }
+
+--=====================================================================
+-- [1] CONSTANTS
+--=====================================================================
+local MOD      = 2147483647
+local MUL      = 48271
+local MUL2     = 65599
+local MUL3     = 40503
+local MUL4     = 19349663
+local MAX_SAFE = 2^53
+
+local freeze = table and table.freeze
+if type(freeze) ~= "function" then freeze = nil
+elseif type(pcall) == "function" then
+    local ok = pcall(freeze, setmetatable({}, {}))
+    if not ok then freeze = nil end
+end
+local function seal(v) if freeze then freeze(v) end return v end
+
+--=====================================================================
+-- [2] UNPACK / PACK
+--=====================================================================
+local unpackValues
+do
+    local function usable(f)
+        if type(f) ~= "function" then return false end
+        if type(pcall) ~= "function" then return true end
+        local function valid(...)
+            return select("#", ...) == 3 and select(1, ...) == false
+                and select(2, ...) == nil and select(3, ...) == true
+        end
+        local ok, r = pcall(function()
+            return valid(f({ [2] = false, [4] = true }, 2, 4))
+        end)
+        return ok and r
+    end
+    if usable(table.unpack) then unpackValues = table.unpack
+    elseif usable(unpack) then unpackValues = unpack end
+end
+if not unpackValues then
+    unpackValues = function(v, a, b)
+        a = a or 1; b = b or #v
+        local n = b - a + 1
+        if n <= 0 then return end
+        if n >= 8 then
+            return v[a], v[a+1], v[a+2], v[a+3],
+                   v[a+4], v[a+5], v[a+6], v[a+7],
+                   unpackValues(v, a+8, b)
+        end
+        return v[a], unpackValues(v, a+1, b)
+    end
+end
+local function pack(...) return { n = select("#", ...), ... } end
+
+--=====================================================================
+-- [3] ENVIRONMENT
+--=====================================================================
+local _ENVR
+do
+    local function try(provider)
+        if type(provider) ~= "function" then return end
+        local v
+        if type(pcall) == "function" then
+            local ok, r = pcall(function() return provider() end)
+            if ok then v = r end
+        else v = provider() end
+        if type(v) == "table" then return v end
+    end
+    _ENVR = try(getfenv) or try(getgenv)
+    if not _ENVR and type(_ENV) == "table" then _ENVR = _ENV end
+    if not _ENVR and type(_G) == "table" then _ENVR = _G end
+    if not _ENVR then error("Kuri: cannot access script environment", 0) end
+end
+
+--=====================================================================
+-- [4] LOW-LEVEL DECODERS
+--=====================================================================
+-- varint (base-128)
+local function varint(data, position)
+    local a, b, c = string.byte(data, position, position + 2)
+    if not a then error("e4aae63") end
+    if a < 128 then return a, position + 1 end
+    if not b then error("e4aae63") end
+    if b < 128 then return a - 128 + b * 128, position + 2 end
+    if not c then error("e4aae63") end
+    if c < 128 then return a - 128 + (b - 128) * 128 + c * 16384, position + 3 end
+    local value = a - 128 + (b - 128) * 128 + (c - 128) * 16384
+    local m = 2097152
+    for offset = 3, 7 do
+        local byte = string.byte(data, position + offset)
+        if not byte then error("e4aae63") end
+        value = value + (byte % 128) * m
+        if value >= MAX_SAFE then error("e79fde7") end
+        if byte < 128 then return value, position + offset + 1 end
+        m = m * 128
+    end
+    error("e79fde7")
+end
+
+-- CJK base-13 packer
+local function cjkDecode(chunks, length)
+    local text = table.concat(chunks)
+    local expected = math.ceil(length * 8 / 13) * 3
+    if #text ~= expected then error("ee665ae") end
+    local out, acc, bits = {}, 0, 0
+    for i = 1, #text, 3 do
+        local a, b, c = string.byte(text, i, i + 2)
+        if a < 224 or a > 239 or b < 128 or b > 191 or c < 128 or c > 191 then
+            error("ee1e021")
+        end
+        local point = (a - 224) * 4096 + (b - 128) * 64 + c - 128
+        local value
+        if point >= 12353 and point < 12545 then value = point - 12353
+        elseif point >= 19968 and point < 27968 then value = point - 19968 + 192
+        else error("ee1e021") end
+        acc = acc + value * 2^bits
+        bits = bits + 13
+        while bits >= 8 do
+            if #out < length then out[#out + 1] = string.char(acc % 256)
+            elseif acc % 256 ~= 0 then error("ef0aceb") end
+            acc = math.floor(acc / 256)
+            bits = bits - 8
+        end
+    end
+    if #out ~= length then error("ef0aceb") end
+    if acc ~= 0 and bits >= 8 then error("ef0aceb") end
+    return table.concat(out)
+end
+
+-- unmask (rewrite กระชับ)
+local function unmask(data, seed)
+    local length = #data
+    if length == 0 then return "" end
+    local out, pos = {}, 1
+    while pos + 15 <= length do
+        local b = { string.byte(data, pos, pos + 15) }
+        for i = 1, 16 do
+            seed = (seed * MUL) % MOD
+            b[i] = (b[i] - seed) % 256
+        end
+        out[#out + 1] = string.char(unpackValues(b))
+        pos = pos + 16
+    end
+    if pos <= length then
+        local tail = {}
+        for i = pos, length do
+            seed = (seed * MUL) % MOD
+            tail[#tail + 1] = string.char((string.byte(data, i) - seed) % 256)
+        end
+        out[#out + 1] = table.concat(tail)
+    end
+    return table.concat(out)
+end
+
+--=====================================================================
+-- [5] INTEGRITY
+--=====================================================================
+local function integrity1(data, key, id)
+    local a = key % MOD
+    local b = ((id * MUL) % MOD + math.floor(key / MOD) % MOD) % MOD
+    for i = 1, #data do
+        a = ((a * MUL) + string.byte(data, i) + 1) % MOD
+        b = ((b + a) * MUL2) % MOD
+    end
+    return b
+end
+
+local function integrity2(data, key, id)
+    local a = ((key % MOD) * MUL3 + id + 1) % MOD
+    local b = (math.floor(key / MOD) % MOD + (id * MUL4) % MOD + 7) % MOD
+    for i = 1, #data do
+        local byte = string.byte(data, i)
+        a = ((a + byte + 1) * 52711) % MOD
+        b = ((b * MUL) + a + byte * 31) % MOD
+    end
+    return b
+end
+
+local function integrity3(data, key, id)
+    local a = ((key % MOD) * 2654435761) % MOD
+    local b = (id * 2246822519 + 3266489917) % MOD
+    for i = 1, #data, 2 do
+        a = (a * MUL + string.byte(data, i) + 1) % MOD
+        b = (b * MUL2 + a) % MOD
+    end
+    return (a + b) % MOD
+end
+
+--=====================================================================
+-- [6] CACHE (LRU, fix bug)
+--=====================================================================
+local CACHE, CACHE_AGE = {}, {}
+local CACHE_LIMIT = 32
+local cacheClock = 0
+
+local function cached(id, loader)
+    local v = CACHE[id]
+    if v then
+        cacheClock = cacheClock + 1
+        CACHE_AGE[id] = cacheClock
+        return v
+    end
+    v = loader(id)
+    local oldId, oldAge, count = nil, nil, 0
+    for cid, age in pairs(CACHE_AGE) do
+        count = count + 1
+        if oldAge == nil or age < oldAge then oldId, oldAge = cid, age end
+    end
+    if count >= CACHE_LIMIT and oldId then
+        CACHE[oldId] = nil
+        CACHE_AGE[oldId] = nil
+    end
+    cacheClock = cacheClock + 1
+    CACHE[id] = v
+    CACHE_AGE[id] = cacheClock
+    return v
+end
+
+--=====================================================================
+-- [7] VM TABLES   --[[COPY:TABLES]]
+--=====================================================================
+--[[COPY:TABLES
+    จากไฟล์เดิม 桜 0.9 ให้ copy ตัวแปรเหล่านี้มาใส่ตรงนี้:
+      _5604496  (ตารางโปรแกรม compute ทั้ง 60+ entries)
+      _2380857  (opcode map)
+      _9010620  (compute handlers)
+      _6251145  (expr programs)
+      _6895000  (expr opcode map)
+      _9439575  (expr handlers)
+    
+    แล้วเพิ่มฟังก์ชัน _4500777 และ _2262987 จากไฟล์เดิม
+--]]
+
+-- <<PASTE _5604496, _2380857, _9010620, _6251145, _6895000, _9439575 HERE>>
+-- <<PASTE _4500777 (compute) และ _2262987 (expr eval) HERE>>
+
+--=====================================================================
+-- [8] OPCODE HANDLERS   --[[COPY:HANDLERS]]
+--=====================================================================
+--[[COPY:HANDLERS
+    จากไฟล์เดิม ให้ copy ตัว _d11309 ทั้งหมดมาใส่ตรงนี้
+    (6 handlers: [39437], [8269], [42279], [1651], [6452], [54547])
+    
+    *** ต้องแก้ _d11309 ให้เรียก _7352065 ผ่าน _HANDLERS._7352065 ***
+--]]
+
+local _HANDLERS = {}
+-- <<PASTE _d11309 HERE และ assign _HANDLERS[1] = seal(_d11309)>>
+
+-- helper ที่ handlers เรียก (ต้องมี)
+local function _7352065(f, a, count, W)
+    if W == 0 then return f(unpackValues(a, 1, count))
+    else
+        local out = pack(f(unpackValues(a, 1, count)))
+        return out
+    end
+end
+
+--=====================================================================
+-- [9] CAPSULE DATA   --[[COPY:CAPSULES]]
+--=====================================================================
+--[[COPY:CAPSULES
+    จากไฟล์เดิม ให้ copy ตัว C (ตาราง capsule) มาใส่ตรงนี้
+    รูปแบบ: C = { [id] = { {chunks...}, hash2, seed, ?, length, hash1 } }
+--]]
+
+local CAP = {}
+-- <<PASTE C HERE แล้ว CAP = C>>
+
+--=====================================================================
+-- [10] READER / RECORD / BUILD
+--=====================================================================
+local function reader(data)
+    local pos = 1
+    local function byte()
+        local v = string.byte(data, pos)
+        if v == nil then error("e27d92d") end
+        pos = pos + 1; return v
+    end
+    local function uint()
+        local value, m = 0, 1
+        for _ = 1, 8 do
+            local v = byte()
+            value = value + (v % 128) * m
+            if value >= MAX_SAFE then error("e224912") end
+            if v < 128 then return value end
+            m = m * 128
+        end
+        error("e224912")
+    end
+    local function blob()
+        local len = uint()
+        if len > #data - pos + 1 then error("ef7fac1") end
+        local v = string.sub(data, pos, pos + len - 1)
+        pos = pos + len; return v
+    end
+    local function finish()
+        if pos ~= #data + 1 then error("efcb7e2") end
+    end
+    return byte, uint, blob, finish
+end
+
+local function decodeRecord(rec)
+    local kind = rec[3]
+    if kind == 0 then return nil end
+    if kind == 1 then
+        local seed = (rec[1] * MUL) % MOD
+        local b = (string.byte(rec[2], 1) - seed % 256 + 256) % 256
+        if b > 1 then error("e864cbb") end
+        return b == 1
+    end
+    local data = unmask(rec[2], rec[1])
+    if kind == 4 then return data end
+    if kind == 2 or kind == 3 then
+        if data == "nan" and kind == 3 then return 0/0 end
+        if data == "inf" and kind == 3 then return 1/0 end
+        if data == "-inf" and kind == 3 then return -1/0 end
+        local v = tonumber(data)
+        if v == nil then error("ea423ee") end
+        return v
+    end
+    error("eb43552")
+end
+
+local function unpackRecord(masked, seed)
+    local pos = 1
+    local function byte()
+        local v = string.byte(masked, pos)
+        if v == nil then error("e27d92d") end
+        pos = pos + 1
+        seed = (seed * MUL) % MOD
+        return (v - seed % 256 + 256) % 256
+    end
+    local kind = byte()
+    local length = 0
+    if kind == 0 then length = 0
+    elseif kind == 1 then length = 1
+    elseif kind >= 2 and kind <= 4 then
+        local m, done = 1, false
+        for _ = 1, 8 do
+            local v = byte()
+            length = length + (v % 128) * m
+            if length >= MAX_SAFE then error("e224912") end
+            if v < 128 then done = true; break end
+            m = m * 128
+        end
+        if not done then error("e224912") end
+    else error("eb43552") end
+    if length ~= #masked - pos + 1 then error("e82c0c7") end
+    local rec = { seed, string.sub(masked, pos), kind }
+    if kind < 4 then rec[4] = decodeRecord(rec) end
+    return seal(rec)
+end
+
+--=====================================================================
+-- [11] PROTOTYPE BUILDER
+--=====================================================================
+local function build(capsule, id)
+    if not capsule then error("e69e354") end
+    local masked = cjkDecode(capsule[1], capsule[5])
+    local hostKey = 0
+    local base = integrity1(masked, hostKey, id)
+    if base ~= capsule[6] then error("e98343e") end
+    if capsule[2] and integrity2(masked, hostKey, id) ~= capsule[2] then error("e98343e") end
+    local laneA = hostKey % MOD
+    local laneB = math.floor(hostKey / MOD) % MOD
+    if laneB ~= 0 then masked = unmask(masked, laneB) end
+    local seed = (capsule[3] + base + laneA) % MOD
+    local data = unmask(masked, seed)
+    local byte, uint, blob, finish = reader(data)
+    if byte() ~= 31 then error("e669e06") end
+    local rotation, reverse, rotationBias, offset, header, inverse, shift,
+          parameters, constantInverse, constantBias, factor, bias, stride, _ce =
+          uint(), uint(), uint(), uint(), uint(), uint(), uint(), uint(),
+          uint(), uint(), uint(), uint(), uint(), uint()
+    if inverse < 1 or inverse >= 65521 or shift >= 65521
+       or factor < 1 or factor >= 65521 or bias < 1 or bias > 127
+       or header > 1 or reverse > 1 or rotation < 1 or rotation > 31
+       or rotationBias > 31 then error("e2337b9") end
+    if (stride ~= 1 and stride ~= 3 and stride ~= 5 and stride ~= 7)
+       or offset > 255 then error("e32bafc") end
+    if constantInverse < 1 or constantInverse >= 65521
+       or constantBias >= 65521 then error("e5e2028") end
+    if _ce > 2 then error("e883e03") end
+    local ctx = (inverse*3+shift*5+factor*7+stride*11+offset*13
+        +constantInverse*17+constantBias*19+reverse*23+rotation*29+rotationBias*31
+        +parameters*37+_ce*101) % 65521
+    local records = {}
+    local count = uint()
+    if count > #data then error("eb433e5") end
+    for i = 1, count do
+        local shipped = uint()
+        if shipped < 1 or shipped >= MOD then error("e773050") end
+        local blinded = (ctx + id*48611 + (i-1)*MUL3) % MOD
+        local key = ((blinded * MUL) % MOD) % 2147483646
+        local s = ((shipped - 1 + key) % 2147483646) + 1
+        records[i] = unpackRecord(blob(), s)
+    end
+    seal(records)
+    local meta = {
+        __index = function(_, index)
+            if type(index) ~= "number" then error("e552071") end
+            local dec = ((index - constantBias) % 65521) * constantInverse % 65521
+            local r = records[dec]
+            if not r then error("e552071") end
+            if r[3] < 4 then return r[4] end
+            return decodeRecord(r)
+        end,
+        __newindex = function() error("e7e943c") end,
+        __metatable = "locked",
+    }
+    local constants = seal(setmetatable({}, meta))
+    local words = uint()
+    if words > #data then error("e4ef3fc") end
+    local entries, pc = {}, 1
+    while pc <= words do
+        local first, second = uint(), uint()
+        local enc, w = (header == 0) and first or second,
+                        (header == 0) and second or first
+        w = w - bias
+        local check, packed = uint(), blob()
+        if enc >= 65521 or w < 2 or pc + w > words + 1 or check >= MOD then
+            error("e38c038")
+        end
+        entries[pc] = seal({ enc, w, check, packed })
+        pc = pc + w
+    end
+    finish()
+    -- pipeline
+    local sb = (shift + factor) % 256
+    local sd = (inverse + 3*factor) % 256
+    local SK, SS = {}, {}
+    local keys = { 132, 146, 63, 170, 167, 27 }
+    for i = 1, 6 do
+        SK[i] = (keys[i] + sb + i*sd) % 256
+        SS[i] = (SK[i]*SK[i] + i) % 256
+    end
+    local function _8beebe(value, position)
+        local cand = value
+        local point = position % 256
+        local sp = point * point
+        repeat
+            local left  = math.floor(cand / 256)
+            local right = cand % 256
+            for i = 6, 1, -1 do
+                left, right = (right - (left*(left + SK[i]*point)
+                    + i*point + SS[i])) % 256, left
+            end
+            cand = left*256 + right
+        until cand < 65521
+        return cand
+    end
+    local mod2 = 16 * 2^_ce
+    local e729 = ctx % mod2
+    local codeCache = {}
+    local slots, nextSlot = {}, 1
+
+    local function lookup(address)
+        local cached_ = codeCache[address]
+        if cached_ then return cached_ end
+        local entry = entries[address]
+        if not entry then error("eb9d5ec") end
+        local enc, w = entry[1], entry[2]
+        local selector = ((_8beebe(enc, address) - shift - address*factor)
+            % 65521) * inverse % 65521
+        if selector < 256 then error("ec29a3d") end
+        local code = { selector, w, address % mod2 }
+        code[0] = {}
+        local binding = (address % 65521)*11 + (id % 65521)*13
+        local state = (enc + ctx + binding) % 65521
+        local check = (enc + w*257 + ctx + binding) % MOD
+        local packed, p = entry[4], 1
+        local cnt = w - 2
+        local dir = reverse == 1 and -1 or 1
+        local rot = (address*rotation + rotationBias) % math.max(cnt, 1)
+        for idx = 0, cnt - 1 do
+            state = (state*109 + idx + 18) % 65521
+            local v
+            v, p = varint(packed, p)
+            check = (check*MUL + v % MOD + (idx+1)*31) % MOD
+            local wire = v - state % 128
+            if wire < 0 then error("eb909fd") end
+            local slot = ((idx - rot) * dir) % cnt
+            code[slot*2 + 4] = wire
+            code[slot*2 + 5] = wire % mod2
+        end
+        if p ~= #packed + 1 then error("e9c4818") end
+        if check ~= entry[3] then error("eeb4eca") end
+        seal(code)
+        local ev = slots[nextSlot]
+        if ev then codeCache[ev] = nil end
+        slots[nextSlot] = address
+        nextSlot = nextSlot % 1024 + 1
+        codeCache[address] = code
+        return code
+    end
+
+    return seal({
+        parameters, constants, codeCache, stride, offset, lookup,
+        ctx, _ce, e729, e729*e729,
+    })
+end
+
+--=====================================================================
+-- [12] MAIN RUN
+--=====================================================================
+local function signed(v) return v % 2 == 0 and v/2 or -(v+1)/2 end
+
+local function run(id, envr, proto, ...)
+    local p = proto or cached(id, function(i) return build(CAP[i], i) end)
+    local stack = {}
+    local nargs, _ce = p[1], p[8]
+    local e729, e38 = p[9], p[10]
+    local stride, offset = p[4], p[5]
+    local constants, codeCache = p[2], p[3]
+    local lookup = p[6]
+    local args = pack(...)
+    for i = 1, nargs do
+        stack[(i-1)*stride + offset] = args[i]
+    end
+    local handlers = _HANDLERS[_ce]
+    local pc = 1
+    while true do
+        local address = pc
+        local base = 1
+        local code = codeCache[address] or lookup(address)
+        local op = code[base]
+        pc = pc + code[base + 1]
+        local fn = handlers[op]
+        if fn then
+            local stop, out = fn(base, address, stack, envr, constants,
+                stride, offset, e729, e38, code, id)
+            if stop then return unpackValues(out, 1, out.n) end
+        elseif op == 26434 then
+            local c = code[0]
+            if not c[0] then
+                c[1] = _4500777(_5604496[1020893], code[4], code[5], code[3], e729, 0)
+                c[0] = true; seal(c)
+            end
+            pc = address + signed(c[1])
+        elseif op == 50529 then
+            local c = code[0]
+            if not c[0] then
+                c[1] = _4500777(_5604496[9888614], code[4], code[5], code[3], e729, 0)
+                c[2] = _4500777(_5604496[7996051], code[6], code[7], code[3], e729, code[5])
+                c[3] = _4500777(_5604496[2059445], code[8], code[9], code[3], e729, code[7])
+                c[0] = true; seal(c)
+            end
+            local cond = stack[c[1]*stride + offset]
+            pc = address + signed(cond and c[3] or c[2])
+        else
+            error("e14ed95")
+        end
+    end
+end
+
+--=====================================================================
+-- [13] PUBLIC API
+--=====================================================================
+function Kuri.run(id, env, proto, ...) return run(id, env, proto, ...) end
+function Kuri.build(id) return build(CAP[id], id) end
+function Kuri.cache() 
+    local n = 0; for _ in pairs(CACHE) do n = n + 1 end
+    return { size = n, limit = CACHE_LIMIT, clock = cacheClock }
+end
+function Kuri.clear() CACHE, CACHE_AGE = {}, {}; cacheClock = 0 end
+
+Kuri._C = CAP
+Kuri._HANDLERS = _HANDLERS
+Kuri._build = build
+Kuri._seal = seal
+Kuri._pack = pack
+Kuri._unpack = unpackValues
+Kuri._integrity = { v1 = integrity1, v2 = integrity2, v3 = integrity3 }
+
+--=====================================================================
+-- [14] DEBUG TOOLS MENU
+--=====================================================================
+local tools = {}
+
+function tools.help()
+    print([[
+╔══════════════════════════════════════════╗
+║  🍡 Kuri Store 2.0 — Debug Menu         ║
+╚══════════════════════════════════════════╝
+  tools.help()          this message
+  tools.version()       version info
+  tools.cache()         cache stats
+  tools.clear()         clear cache
+  tools.ids()           list capsule ids
+  tools.verify(id)      integrity check
+  tools.verify_all()    verify all
+  tools.build(id)       build prototype
+  tools.report(id)      detailed report
+  tools.report_all()    report all
+  tools.trace(id, ...)  run with trace
+  tools.stats()         export stats table
+  tools.bench(id, n)    benchmark n runs
+]])
+end
+
+function tools.version()
+    print(string.format("Kuri Store v%s (build %d)",
+        Kuri._VERSION, Kuri._BUILD))
+end
+
+function tools.cache()
+    local s = Kuri.cache()
+    print(string.format("cache: %d/%d (clock=%d)", s.size, s.limit, s.clock))
+end
+
+function tools.clear() Kuri.clear(); print("cache cleared") end
+
+function tools.ids()
+    local ids = {}
+    for id in pairs(CAP) do ids[#ids+1] = id end
+    table.sort(ids)
+    print("ids ("..#ids.."): "..table.concat(ids, ", "))
+end
+
+function tools.verify(id)
+    if not CAP[id] then print("no such id: "..tostring(id)); return false end
+    local ok, err = pcall(build, CAP[id], id)
+    if ok then print("✔ id="..id.." OK"); return true end
+    print("✘ id="..id.." failed: "..tostring(err)); return false
+end
+
+function tools.verify_all()
+    local pass, fail = 0, 0
+    for id in pairs(CAP) do
+        if tools.verify(id) then pass = pass + 1 else fail = fail + 1 end
+    end
+    print(string.format("verify_all: %d pass, %d fail", pass, fail))
+end
+
+function tools.build(id)
+    local ok, proto = pcall(build, CAP[id], id)
+    if not ok then print("build failed: "..tostring(proto)); return nil end
+    print("build ok: id="..id); return proto
+end
+
+function tools.report(id)
+    local cap = CAP[id]
+    if not cap then print("no such id"); return end
+    print("── id="..id.." ──")
+    print("  chunks: "..#(cap[1] or {}).."  length: "..tostring(cap[5]))
+    print("  hash1: "..tostring(cap[6]).."  hash2: "..tostring(cap[2]))
+    local ok, proto = pcall(build, cap, id)
+    if ok then
+        print("  stride: "..proto[4].."  offset: "..proto[5].."  ctx: "..proto[7])
+    else
+        print("  build failed: "..tostring(proto))
+    end
+end
+
+function tools.report_all()
+    for id in pairs(CAP) do tools.report(id) end
+end
+
+function tools.trace(id, ...)
+    local ok, res = pcall(run, id, {}, nil, ...)
+    if not ok then print("trace error: "..tostring(res)); return end
+    print("trace: "..tostring(res))
+end
+
+function tools.stats()
+    return {
+        version = Kuri._VERSION,
+        build   = Kuri._BUILD,
+        cache   = Kuri.cache(),
+        ids     = (function()
+            local t = {}
+            for id in pairs(CAP) do t[#t+1] = id end
+            return t
+        end)(),
+    }
+end
+
+function tools.bench(id, n)
+    n = n or 100
+    local t0 = os.clock()
+    for _ = 1, n do pcall(Kuri.run, id) end
+    local dt = os.clock() - t0
+    print(string.format("bench id=%s: %d runs in %.4fs (%.3fms/run)",
+        tostring(id), n, dt, dt*1000/n))
+end
+
+function tools.menu() tools.help() end
+
+Kuri.tools = tools
+
+--=====================================================================
+return Kuri
